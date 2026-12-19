@@ -8,7 +8,7 @@
 
 本包分为两半：Host 半声明可实时编辑的 Cordis 配置并监听 agent 事件；浏览器半贡献一个 **通知** 设置分区（section），通过共享的 `ctx.configForms` 服务编辑本插件在 profile 里的配置项。把本包同时挂载到两个平面就是全部接线——页面写的是同一个 profile 条目，Host 直接在运行中的 volatile 引用上读到新值，两半互不知道对方的代码。
 
-本版本对应 DeepSeek Harness 0.2.1；`package.json` 用 `engines.dsh` 声明兼容范围，安装和 profile 启动都会检查。
+本版本适配 DeepSeek Harness `0.3.0-rc.2`。`package.json` 中的 `engines.dsh` 声明兼容范围为 `^0.3.0-rc.2`，安装和 profile 启动都会检查。
 
 ## 触发操作、提示音与文本
 
@@ -137,7 +137,7 @@ DSH 0.2.1 取消了独立的设置文档：设置页现在直接编辑 profile �
         message: 第{turn}轮任务完成。
 ```
 
-旧的 `macos-notify-preview` 一节只是当时的预览通道，直接忽略。`engines.dsh` 会拒绝 0.2.1 之前的运行时，因此升级 DSH 后必须同时升级本插件。
+旧的 `macos-notify-preview` 一节只是当时的预览通道，直接忽略。
 
 设置页写入的是 profile 的 `cordis.patch.yml`，与插件包本身无关：之后用 `dsh plugin update` / 重新 `add` 升级本插件，都不会改动你迁移进去的旧配置。只有重置 profile（例如 `--from-default-profile`）才会清掉它；届时把上面的 `- id: macos-notify` 块重新贴回去即可。
 
@@ -264,4 +264,3 @@ None（无）。本插件只观察实时 agent 事件，不向模型发送任何
 #### KV Cache effect
 
 它不添加任何模型可见内容，因此既不会增长请求前缀，也不会使其失效。
-

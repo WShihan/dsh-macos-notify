@@ -6,7 +6,7 @@
  */
 
 import type { CSSProperties, ReactElement } from 'react'
-import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   PLACEHOLDERS, SOUND_KEYS, SOUND_NAMES, isSoundName, type SoundKey, type SoundName,
 } from '../settings.ts'

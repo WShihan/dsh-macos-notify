@@ -19,8 +19,10 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
-import type { TurnEndReason } from '@deepseek-ai/dsh-session'
+import { checkSessionLog, SessionId, type Session, type SessionHeader, type SessionHeaderMeta, type TurnEndReason } from '@deepseek-ai/dsh-session'
+import { ArraySessionData, SessionDataService } from '@deepseek-ai/dsh-session-data'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { SubprocessHandle, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import ApprovalService from '@deepseek-ai/dsh-user-approval'
 import * as Notify from '../src/index.ts'
@@ -104,12 +106,38 @@ function mountConfig(ctx: Context, config: Notify.Config) {
 /** Configuration references of the most recently created test context. */
 let current: Notify.Config
 
+class MemorySessionData extends SessionDataService {
+  protected async createData(header: SessionHeader) {
+    const log = checkSessionLog(header.id, header, undefined, undefined, 'snapshot')
+    return new ArraySessionData(log, this)
+  }
+
+  async open(): Promise<never> {
+    throw new Error('Notification tests only create fresh sessions')
+  }
+}
+
+async function mountSessionServices(ctx: Context) {
+  await ctx.plugin(MemorySessionData)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjectionRegistry)
+  await ctx.plugin(ApprovalService)
+}
+
+async function createSession(ctx: Context, id: string, meta?: SessionHeaderMeta) {
+  const data = await ctx.sessionData.create(SessionId(id), meta)
+  const session = ctx.sessions.prepare(data, { mode: 'create' })
+  await data.flush()
+  ctx.effect(() => ctx.sessions.enter(session), 'test session')
+  ctx.sessions.announce(session)
+  return session
+}
+
 async function createContext(input: Notify.ConfigInput = {}): Promise<Context> {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
   const ctx = new Context()
   await ctx.plugin(RecordingSubprocess)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(ApprovalService)
+  await mountSessionServices(ctx)
   await ctx.plugin(RecordingSettings)
   current = configOf(input)
   return ctx
@@ -246,7 +274,7 @@ describe('macos-notify platform guard', () => {
 describe('macos-notify turn-end banners', () => {
   it('banners a completed turn once, with the default text and sound', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create(SessionId('top'))
+    const session = await createSession(ctx, 'top')
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
     expect(RecordingSubprocess.specs).toHaveLength(1)
@@ -271,7 +299,7 @@ describe('macos-notify turn-end banners', () => {
 
   it.each(reasonCases)('renders reason %s from its own template and sound', async (reason, key) => {
     const ctx = await setup()
-    const session = ctx.sessions.create(SessionId('reason'))
+    const session = await createSession(ctx, 'reason')
     session.append('turn/end', { turn: 1, reason })
 
     const values = reason.kind === 'error'
@@ -287,7 +315,7 @@ describe('macos-notify turn-end banners', () => {
     const ctx = await setup({
       sounds: { completed: 'Glass', blocked: 'Funk', error: 'Basso', maxTokens: 'Tink' },
     })
-    const session = ctx.sessions.create(SessionId('sounds'))
+    const session = await createSession(ctx, 'sounds')
     session.append('turn/end', { turn: 1, reason: { kind: 'max-tokens' } })
     expect(lastScript()).toContain('sound name "Tink"')
 
@@ -300,7 +328,7 @@ describe('macos-notify turn-end banners', () => {
     const ctx = await setup({
       messages: { completed: { title: '完成', message: '第 {turn} 轮结束' } },
     })
-    const session = ctx.sessions.create(SessionId('custom'))
+    const session = await createSession(ctx, 'custom')
     session.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
 
     expect(lastScript()).toBe('display notification "第 3 轮结束" with title "完成" sound name "Glass"')
@@ -308,7 +336,7 @@ describe('macos-notify turn-end banners', () => {
 
   it('keeps an unknown placeholder visible instead of dropping the sentence', async () => {
     const ctx = await setup({ messages: { blocked: { message: 'blocked for {nope} reasons' } } })
-    const session = ctx.sessions.create(SessionId('typo'))
+    const session = await createSession(ctx, 'typo')
     session.append('turn/end', { turn: 1, reason: { kind: 'blocked' } })
 
     expect(lastScript()).toContain('"blocked for {nope} reasons"')
@@ -316,7 +344,7 @@ describe('macos-notify turn-end banners', () => {
 
   it('renders a failure with its error text and the operation template', async () => {
     const ctx = await setup({ messages: { error: { title: '出错了', message: '第 {turn} 轮：{error}' } } })
-    const session = ctx.sessions.create(SessionId('error'))
+    const session = await createSession(ctx, 'error')
     session.append('turn/end', {
       turn: 4,
       reason: { kind: 'error', error: { message: 'boom', code: 'UNKNOWN' } },
@@ -327,7 +355,7 @@ describe('macos-notify turn-end banners', () => {
 
   it('renders a cancellation cause', async () => {
     const ctx = await setup({ messages: { aborted: { message: 'cancelled by {cause}' } } })
-    const session = ctx.sessions.create(SessionId('abort'))
+    const session = await createSession(ctx, 'abort')
     session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
 
     expect(lastScript()).toContain('"cancelled by user"')
@@ -335,7 +363,7 @@ describe('macos-notify turn-end banners', () => {
 
   it('falls through to the completed banner for an unknown merge-extended reason', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create(SessionId('unknown'))
+    const session = await createSession(ctx, 'unknown')
     session.append('turn/end', { turn: 1, reason: { kind: 'future' } as unknown as TurnEndReason })
 
     expect(lastScript()).toBe(
@@ -345,7 +373,7 @@ describe('macos-notify turn-end banners', () => {
 
   it('truncates a long failure message to the banner cap', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create(SessionId('long'))
+    const session = await createSession(ctx, 'long')
     session.append('turn/end', {
       turn: 1,
       reason: { kind: 'error', error: { message: 'x'.repeat(300), code: 'UNKNOWN' } },
@@ -357,14 +385,14 @@ describe('macos-notify turn-end banners', () => {
 
   it('silences an operation configured as none', async () => {
     const ctx = await setup({ sounds: { completed: 'none' } })
-    const session = ctx.sessions.create(SessionId('silent'))
+    const session = await createSession(ctx, 'silent')
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     expect(lastScript()).not.toContain('sound name')
   })
 
   it('ignores non-turn-end session events', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create(SessionId('noise'))
+    const session = await createSession(ctx, 'noise')
     session.append('turn/start', { turn: 1 })
     session.append('step/end', { turn: 1, step: 1 })
     expect(RecordingSubprocess.specs).toHaveLength(0)
@@ -372,21 +400,21 @@ describe('macos-notify turn-end banners', () => {
 
   it('banners nothing for turn end when notifyOnTurnEnd is false', async () => {
     const ctx = await setup({ notifyOnTurnEnd: false })
-    const session = ctx.sessions.create(SessionId('muted'))
+    const session = await createSession(ctx, 'muted')
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     expect(RecordingSubprocess.specs).toHaveLength(0)
   })
 
   it('skips delegated subagent sessions when topLevelOnly (default)', async () => {
     const ctx = await setup()
-    const child = ctx.sessions.create(SessionId('child'), { meta: { delegationDepth: 1, origin: 'subagent' } })
+    const child = await createSession(ctx, 'child', { delegationDepth: 1, origin: 'subagent' })
     child.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     expect(RecordingSubprocess.specs).toHaveLength(0)
   })
 
   it('notifies delegated subagent sessions when topLevelOnly is false', async () => {
     const ctx = await setup({ topLevelOnly: false })
-    const child = ctx.sessions.create(SessionId('child'), { meta: { delegationDepth: 1, origin: 'subagent' } })
+    const child = await createSession(ctx, 'child', { delegationDepth: 1, origin: 'subagent' })
     child.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     expect(RecordingSubprocess.specs).toHaveLength(1)
   })
@@ -395,7 +423,7 @@ describe('macos-notify turn-end banners', () => {
 describe('macos-notify approval banners', () => {
   it('banners an approval request and delegates with next() so nobody claims it', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create(SessionId('approval'))
+    const session = await createSession(ctx, 'approval')
     session.append('turn/start', { turn: 1 })
 
     const outcome = await ctx.approval.request({
@@ -416,7 +444,7 @@ describe('macos-notify approval banners', () => {
 
   it('banners a request without a reason as a plain approval', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create(SessionId('bare'))
+    const session = await createSession(ctx, 'bare')
     session.append('turn/start', { turn: 1 })
 
     await ctx.approval.request({ agent: agentOf(session), toolName: 'shell' })
@@ -428,7 +456,7 @@ describe('macos-notify approval banners', () => {
     const ctx = await setup({
       messages: { approval: { title: '需要授权：{tool}', message: '原因：{reason}' } },
     })
-    const session = ctx.sessions.create(SessionId('custom-approval'))
+    const session = await createSession(ctx, 'custom-approval')
     session.append('turn/start', { turn: 1 })
 
     await ctx.approval.request({
@@ -443,7 +471,7 @@ describe('macos-notify approval banners', () => {
 
   it('banners nothing for approval when notifyOnApproval is false', async () => {
     const ctx = await setup({ notifyOnApproval: false })
-    const session = ctx.sessions.create(SessionId('muted'))
+    const session = await createSession(ctx, 'muted')
     session.append('turn/start', { turn: 1 })
 
     await ctx.approval.request({ agent: agentOf(session), toolName: 'shell' })
@@ -460,7 +488,7 @@ describe('macos-notify settings integration', () => {
 
   it('applies a settings change to the next banner without a reload', async () => {
     const ctx = await setup()
-    const session = ctx.sessions.create(SessionId('live'))
+    const session = await createSession(ctx, 'live')
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     expect(lastScript()).toContain('sound name "Glass"')
 
@@ -534,7 +562,7 @@ describe('macos-notify failure containment', () => {
       throw new Error('no osascript')
     })
 
-    const session = ctx.sessions.create(SessionId('fail'))
+    const session = await createSession(ctx, 'fail')
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('could not start osascript'))
@@ -552,7 +580,7 @@ describe('macos-notify failure containment', () => {
       waitForExit: () => Promise.resolve({ exitCode: 1, signal: null }),
     }) as unknown as SubprocessHandle)
 
-    const session = ctx.sessions.create(SessionId('fail-exit'))
+    const session = await createSession(ctx, 'fail-exit')
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     // The rejection is contained by the plugin's catch; let the microtask land.
     await Promise.resolve()
@@ -566,7 +594,7 @@ describe('macos-notify disposal (HMR safety)', () => {
   it('removes both listeners when the plugin fiber disposes', async () => {
     const ctx = await setup({}, false)
     const fiber = await ctx.plugin(Notify)
-    const session = ctx.sessions.create(SessionId('hmr'))
+    const session = await createSession(ctx, 'hmr')
     session.append('turn/start', { turn: 1 })
     await ctx.approval.request({ agent: agentOf(session), toolName: 'shell' })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -600,8 +628,7 @@ describe('macos-notify real Loader composition through cordis.yml', () => {
 
       const ctx = new Context()
       await ctx.plugin(RecordingSubprocess)
-      await ctx.plugin(SessionStore)
-      await ctx.plugin(ApprovalService)
+      await mountSessionServices(ctx)
       ctx.baseUrl = pathToFileURL(root).href + '/'
       await ctx.plugin(Loader)
       ctx.loader.builtins.include = Include
@@ -618,7 +645,7 @@ describe('macos-notify real Loader composition through cordis.yml', () => {
       })
       await ctx.loader.await()
 
-      const session = ctx.sessions.create(SessionId('loader'))
+      const session = await createSession(ctx, 'loader')
       session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
       expect(RecordingSubprocess.specs).toHaveLength(1)

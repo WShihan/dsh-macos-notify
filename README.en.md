@@ -8,7 +8,7 @@ A DeepSeek Harness plugin for macOS: it shows a native Notification Center banne
 
 The package has two halves. The Host half declares live-editable Cordis configuration and listens to agent events; the browser half contributes a **Notifications** settings section that edits the plugin's profile entry through the shared `ctx.configForms` service. Mounting the package on both planes is the whole wiring — the page writes the same profile entry the Host reads through volatile references, so neither half knows the other's code.
 
-This release targets DeepSeek Harness 0.2.1; `package.json` declares the compatible range under `engines.dsh`, which installation and profile startup both check.
+This release targets DeepSeek Harness `0.3.0-rc.2`. Installation and profile startup both check the `engines.dsh` range `^0.3.0-rc.2` in `package.json`.
 
 ## Triggers, sounds, and text
 
@@ -136,7 +136,7 @@ DSH 0.2.1 removed the separate settings document: the page now edits the `config
         message: 'Turn {turn} is done.'
 ```
 
-The old `macos-notify-preview` section was only that era's preview channel; ignore it. `engines.dsh` refuses runtimes before 0.2.1, so upgrading DSH requires upgrading this plugin too.
+You can ignore the old `macos-notify-preview` section. It only handled previews in earlier releases.
 
 The settings page writes the profile's `cordis.patch.yml`, not the plugin package: upgrading this plugin with `dsh plugin update` or another `add` never touches the migrated configuration. Only resetting the profile (for example with `--from-default-profile`) clears it; paste the `- id: macos-notify` block back in that case.
 
@@ -263,4 +263,3 @@ None. The plugin observes live agent events, sends nothing to the model, and reg
 #### KV Cache effect
 
 It adds no model-visible content, so it neither grows nor invalidates the request prefix.
-

@@ -7,7 +7,7 @@
  */
 
 // Type-only: the locale slot's declaration, so the page's `t` seat is typed.
-import type {} from '@deepseek-ai/dsh-client-ui-slots'
+import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SoundKey } from '../settings.ts'
 
 /** Locale namespace this page owns. */
@@ -28,7 +28,7 @@ export type NotifyLocaleKey =
   | 'sampleError' | 'sampleReason'
   | 'saving' | 'failed' | 'readOnly'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** The notification settings page's copy. */
     'macos-notify': NotifyLocaleKey
